@@ -1,153 +1,9 @@
 
-// import { NextResponse } from "next/server";
-
-// import { connectDB } from "@/lib/mongodb";
-// import redis from "@/lib/redis";
-// import Product from "@/models/Product";
-// import { productSchema } from "@/lib/validation";
-
-// import {
-//   PRODUCT_LIST_KEY,
-//   PRODUCT_CACHE_TTL_SECONDS,
-//   invalidateProductCache
-// } from "@/lib/cache";
-
-// export async function GET() {
-//   try {
-//     // Step 1: Connect to MongoDB
-//     await connectDB();
-
-//     let products = null;
-//     let source: "redis" | "database" = "database";
-
-//     // Step 2: First, check Redis for cached products
-//     try {
-//       const cachedProducts = await redis.get(PRODUCT_LIST_KEY);
-
-//       if (cachedProducts) {
-//         products = JSON.parse(cachedProducts);
-//         source = "redis";
-//       }
-//     } catch (redisError) {
-//       console.error("Redis cache read failed:", redisError);
-//     }
-
-//     // Step 3: If Redis has no data, fetch from MongoDB
-//     if (!products) {
-//       const databaseProducts = await Product.find()
-//         .sort({ createdAt: -1 })
-//         .lean();
-
-//       // Convert MongoDB documents into JSON-friendly objects
-//       products = databaseProducts.map((product) => ({
-//         _id: product._id.toString(),
-//         name: product.name,
-//         description: product.description,
-//         price: product.price,
-//         category: product.category,
-//         stock: product.stock,
-//         createdAt: product.createdAt,
-//         updatedAt: product.updatedAt
-//       }));
-
-//       // Step 4: Save the result in Redis for 60 seconds
-//       try {
-//         await redis.set(
-//           PRODUCT_LIST_KEY,
-//           JSON.stringify(products),
-//           "EX",
-//           PRODUCT_CACHE_TTL_SECONDS
-//         );
-//       } catch (redisError) {
-//         console.error("Redis cache write failed:", redisError);
-//       }
-
-//       source = "database";
-//     }
-
-//     // Step 5: Send products to the frontend
-//     return NextResponse.json({
-//       success: true,
-//       products,
-//       source
-//     });
-//   } catch (error) {
-//     console.error("Get products error:", error);
-
-//     return NextResponse.json(
-//       {
-//         success: false,
-//         error: "Unable to fetch products"
-//       },
-//       { status: 500 }
-//     );
-//   }
-// }
-
-// export async function POST(request: Request) {
-//   try {
-//     // Step 1: Read the data sent by the frontend
-//     const body = await request.json();
-
-//     // Step 2: Validate the product data
-//     const validation = productSchema.safeParse(body);
-
-//     if (!validation.success) {
-//       return NextResponse.json(
-//         {
-//           success: false,
-//           error: "Invalid product data",
-//           details: validation.error.issues
-//         },
-//         { status: 400 }
-//       );
-//     }
-
-//     // Step 3: Connect to MongoDB
-//     await connectDB();
-
-//     // Step 4: Save the product permanently in MongoDB
-//     const product = await Product.create(validation.data);
-
-//     // Step 5: Clear the old product cache
-//     await invalidateProductCache();
-
-//     // Step 6: Return the newly created product
-//     return NextResponse.json(
-//       {
-//         success: true,
-//         message: "Product created successfully",
-//         product: {
-//           _id: product._id.toString(),
-//           name: product.name,
-//           description: product.description,
-//           price: product.price,
-//           category: product.category,
-//           stock: product.stock,
-//           createdAt: product.createdAt,
-//           updatedAt: product.updatedAt
-//         }
-//       },
-//       { status: 201 }
-//     );
-//   } catch (error) {
-//     console.error("Create product error:", error);
-
-//     return NextResponse.json(
-//       {
-//         success: false,
-//         error: "Unable to create product"
-//       },
-//       { status: 500 }
-//     );
-//   }
-// }
-
-
 import { NextRequest, NextResponse } from "next/server";
 
 import { connectDB } from "@/lib/mongodb";
 import Product from "@/models/Product";
+import redis from "@/lib/redis";
 
 import { productSchema } from "@/lib/validation";
 
@@ -159,6 +15,8 @@ import {
 } from "@/lib/cache";
 
 import { publishProductEvent } from "@/lib/stream-events";
+
+const NOTIFICATION_CHANNEL = "producthub:notifications";
 
 export async function GET() {
   try {
@@ -214,12 +72,13 @@ export async function POST(request: NextRequest) {
 
     await connectDB();
 
+    // 1. Save the product in MongoDB.
     const product = await Product.create(validation.data);
 
-    // Clear the product list cache.
+    // 2. Clear the old product cache.
     await invalidateProductCache();
 
-    // Publish a product.created event.
+    // 3. Publish a product.created event to Redis Streams.
     let streamEvent = null;
 
     try {
@@ -234,14 +93,37 @@ export async function POST(request: NextRequest) {
           stock: product.stock
         }
       );
-
     } catch (streamError) {
+      console.error("[Product Stream Error]", streamError);
+    }
+
+    // 4. Publish a real-time notification through Redis Pub/Sub.
+    let notificationPublished = false;
+
+    try {
+      const notification = {
+        id: crypto.randomUUID(),
+        title: "New Product Created",
+        message: `${product.name} has been added successfully.`,
+        type: "success",
+        createdAt: new Date().toISOString()
+      };
+
+      await redis.publish(
+        NOTIFICATION_CHANNEL,
+        JSON.stringify(notification)
+      );
+
+      notificationPublished = true;
+
+    } catch (notificationError) {
       console.error(
-        "[Product Stream Error]",
-        streamError
+        "[Product Notification Error]",
+        notificationError
       );
     }
 
+    // 5. Return the response.
     return NextResponse.json(
       {
         success: true,
@@ -250,6 +132,9 @@ export async function POST(request: NextRequest) {
         stream: {
           published: streamEvent !== null,
           event: streamEvent
+        },
+        notification: {
+          published: notificationPublished
         }
       },
       { status: 201 }

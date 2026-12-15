@@ -9,7 +9,8 @@
     "lint": "eslint",
     "worker": "tsx workers/emailWorker.ts",
     "subscriber": "tsx workers/pubsubSubscriber.ts",
-    "stream-worker": "tsx workers/streamWorker.ts"
+    "stream-worker": "tsx workers/streamWorker.ts",
+      "socket-server": "tsx server/socketServer.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

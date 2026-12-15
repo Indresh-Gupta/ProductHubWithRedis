@@ -1,255 +1,11 @@
 
-// import { NextResponse } from "next/server";
-// import mongoose from "mongoose";
-
-// import { connectDB } from "@/lib/mongodb";
-// import redis from "@/lib/redis";
-// import Product from "@/models/Product";
-// import { productSchema } from "@/lib/validation";
-
-// import { invalidateProductCache } from "@/lib/cache";
-
-// type RouteContext = {
-//   params: Promise<{ id: string }>;
-// };
-
-// function formatProduct(product: {
-//   _id: mongoose.Types.ObjectId;
-//   name: string;
-//   description: string;
-//   price: number;
-//   category: string;
-//   stock: number;
-//   createdAt?: Date;
-//   updatedAt?: Date;
-// }) {
-//   return {
-//     _id: product._id.toString(),
-//     name: product.name,
-//     description: product.description,
-//     price: product.price,
-//     category: product.category,
-//     stock: product.stock,
-//     createdAt: product.createdAt,
-//     updatedAt: product.updatedAt
-//   };
-// }
-
-// // GET: Fetch one product
-// export async function GET(
-//   _request: Request,
-//   context: RouteContext
-// ) {
-//   try {
-//     const { id } = await context.params;
-
-//     // Check whether the ID is a valid MongoDB ObjectId
-//     if (!mongoose.Types.ObjectId.isValid(id)) {
-//       return NextResponse.json(
-//         { success: false, error: "Invalid product ID" },
-//         { status: 400 }
-//       );
-//     }
-
-//     await connectDB();
-
-//     const cacheKey = `producthub:product:${id}`;
-
-//     // First check Redis
-//     try {
-//       const cachedProduct = await redis.get(cacheKey);
-
-//       if (cachedProduct) {
-//         return NextResponse.json({
-//           success: true,
-//           product: JSON.parse(cachedProduct),
-//           source: "redis"
-//         });
-//       }
-//     } catch (redisError) {
-//       console.error("Redis cache read failed:", redisError);
-//     }
-
-//     // If Redis has no product, check MongoDB
-//     const product = await Product.findById(id).lean();
-
-//     if (!product) {
-//       return NextResponse.json(
-//         { success: false, error: "Product not found" },
-//         { status: 404 }
-//       );
-//     }
-
-//     const formattedProduct = {
-//       _id: product._id.toString(),
-//       name: product.name,
-//       description: product.description,
-//       price: product.price,
-//       category: product.category,
-//       stock: product.stock,
-//       createdAt: product.createdAt,
-//       updatedAt: product.updatedAt
-//     };
-
-//     // Store the product in Redis for 60 seconds
-//     try {
-//       await redis.set(
-//         cacheKey,
-//         JSON.stringify(formattedProduct),
-//         "EX",
-//         60
-//       );
-//     } catch (redisError) {
-//       console.error("Redis cache write failed:", redisError);
-//     }
-
-//     return NextResponse.json({
-//       success: true,
-//       product: formattedProduct,
-//       source: "database"
-//     });
-//   } catch (error) {
-//     console.error("Get single product error:", error);
-
-//     return NextResponse.json(
-//       { success: false, error: "Unable to fetch product" },
-//       { status: 500 }
-//     );
-//   }
-// }
-
-// // PATCH: Update an existing product
-// export async function PATCH(
-//   request: Request,
-//   context: RouteContext
-// ) {
-//   try {
-//     const { id } = await context.params;
-
-//     if (!mongoose.Types.ObjectId.isValid(id)) {
-//       return NextResponse.json(
-//         { success: false, error: "Invalid product ID" },
-//         { status: 400 }
-//       );
-//     }
-
-//     const body = await request.json();
-
-//     // Allow the user to send only the fields they want to update
-//     const updateSchema = productSchema.partial();
-//     const validation = updateSchema.safeParse(body);
-
-//     if (!validation.success) {
-//       return NextResponse.json(
-//         {
-//           success: false,
-//           error: "Invalid product data",
-//           details: validation.error.issues
-//         },
-//         { status: 400 }
-//       );
-//     }
-
-//     if (Object.keys(validation.data).length === 0) {
-//       return NextResponse.json(
-//         { success: false, error: "Provide at least one field to update" },
-//         { status: 400 }
-//       );
-//     }
-
-//     await connectDB();
-
-//     const updatedProduct = await Product.findByIdAndUpdate(
-//       id,
-//       { $set: validation.data },
-//       {
-//         new: true,
-//         runValidators: true
-//       }
-//     );
-
-//     if (!updatedProduct) {
-//       return NextResponse.json(
-//         { success: false, error: "Product not found" },
-//         { status: 404 }
-//       );
-//     }
-
-//     // Clear both the list cache and this product's cache
-//     try {
-//       await invalidateProductCache(id);
-//     } catch (redisError) {
-//       console.error("Redis cache invalidation failed:", redisError);
-//     }
-
-//     return NextResponse.json({
-//       success: true,
-//       message: "Product updated successfully",
-//       product: formatProduct(updatedProduct)
-//     });
-//   } catch (error) {
-//     console.error("Update product error:", error);
-
-//     return NextResponse.json(
-//       { success: false, error: "Unable to update product" },
-//       { status: 500 }
-//     );
-//   }
-// }
-
-// // DELETE: Delete an existing product
-// export async function DELETE(
-//   _request: Request,
-//   context: RouteContext
-// ) {
-//   try {
-//     const { id } = await context.params;
-
-//     if (!mongoose.Types.ObjectId.isValid(id)) {
-//       return NextResponse.json(
-//         { success: false, error: "Invalid product ID" },
-//         { status: 400 }
-//       );
-//     }
-
-//     await connectDB();
-
-//     const deletedProduct = await Product.findByIdAndDelete(id);
-
-//     if (!deletedProduct) {
-//       return NextResponse.json(
-//         { success: false, error: "Product not found" },
-//         { status: 404 }
-//       );
-//     }
-
-//     // Clear the old Redis cache
-//     try {
-//       await invalidateProductCache(id);
-//     } catch (redisError) {
-//       console.error("Redis cache invalidation failed:", redisError);
-//     }
-
-//     return NextResponse.json({
-//       success: true,
-//       message: "Product deleted successfully"
-//     });
-//   } catch (error) {
-//     console.error("Delete product error:", error);
-
-//     return NextResponse.json(
-//       { success: false, error: "Unable to delete product" },
-//       { status: 500 }
-//     );
-//   }
-// }
-
-
 import { NextRequest, NextResponse } from "next/server";
 import { isValidObjectId } from "mongoose";
+import { randomUUID } from "node:crypto";
 
 import { connectDB } from "@/lib/mongodb";
 import Product from "@/models/Product";
+import redis from "@/lib/redis";
 
 import { productSchema } from "@/lib/validation";
 
@@ -261,13 +17,43 @@ import {
 
 import { publishProductEvent } from "@/lib/stream-events";
 
+// Redis channel used by the Socket.IO server
+const NOTIFICATION_CHANNEL = "producthub:notifications";
+
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+// Reusable function to publish real-time notifications
+async function publishProductNotification(
+  title: string,
+  message: string,
+  type: string
+): Promise<boolean> {
+  try {
+    const notification = {
+      id: randomUUID(),
+      title,
+      message,
+      type,
+      createdAt: new Date().toISOString()
+    };
+
+    await redis.publish(
+      NOTIFICATION_CHANNEL,
+      JSON.stringify(notification)
+    );
+
+    return true;
+  } catch (error) {
+    console.error("[Product Notification Error]", error);
+    return false;
+  }
+}
+
 // GET SINGLE PRODUCT
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   context: RouteContext
 ) {
   try {
@@ -366,7 +152,7 @@ export async function PATCH(
 
     const updatedProduct = await Product.findByIdAndUpdate(
       id,
-      validation.data,
+      { $set: validation.data },
       {
         new: true,
         runValidators: true
@@ -380,10 +166,17 @@ export async function PATCH(
       );
     }
 
-    // Invalidate list and individual product caches.
-    await invalidateProductCache(id);
+    // Invalidate product list and individual product caches.
+    let cacheInvalidated = false;
 
-    // Publish a product.updated event.
+    try {
+      await invalidateProductCache(id);
+      cacheInvalidated = true;
+    } catch (error) {
+      console.error("[Product Cache Invalidation Error]", error);
+    }
+
+    // Publish product.updated event to Redis Streams.
     let streamEvent = null;
 
     try {
@@ -399,21 +192,30 @@ export async function PATCH(
           updatedFields: Object.keys(validation.data)
         }
       );
-
-    } catch (streamError) {
-      console.error(
-        "[Product Stream Error]",
-        streamError
-      );
+    } catch (error) {
+      console.error("[Product Stream Error]", error);
     }
+
+    // Publish real-time update notification using Redis Pub/Sub.
+    const notificationPublished = await publishProductNotification(
+      "Product Updated",
+      `${updatedProduct.name} has been updated successfully.`,
+      "success"
+    );
 
     return NextResponse.json({
       success: true,
       message: "Product updated successfully",
       product: updatedProduct,
+      cache: {
+        invalidated: cacheInvalidated
+      },
       stream: {
         published: streamEvent !== null,
         event: streamEvent
+      },
+      notification: {
+        published: notificationPublished
       }
     });
 
@@ -429,7 +231,7 @@ export async function PATCH(
 
 // DELETE PRODUCT
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   context: RouteContext
 ) {
   try {
@@ -453,12 +255,59 @@ export async function DELETE(
       );
     }
 
-    await invalidateProductCache(id);
+    // Invalidate product list and individual product caches.
+    let cacheInvalidated = false;
+
+    try {
+      await invalidateProductCache(id);
+      cacheInvalidated = true;
+    } catch (error) {
+      console.error("[Product Cache Invalidation Error]", error);
+    }
+
+    // Publish product.deleted event to Redis Streams.
+    let streamEvent = null;
+
+    try {
+      streamEvent = await publishProductEvent(
+        "product.deleted",
+        `Product deleted: ${deletedProduct.name}`,
+        {
+          productId: deletedProduct._id.toString(),
+          name: deletedProduct.name,
+          price: deletedProduct.price,
+          category: deletedProduct.category,
+          stock: deletedProduct.stock
+        }
+      );
+    } catch (error) {
+      console.error("[Product Stream Error]", error);
+    }
+
+    // Publish real-time deletion notification using Redis Pub/Sub.
+    const notificationPublished = await publishProductNotification(
+      "Product Deleted",
+      `${deletedProduct.name} has been deleted successfully.`,
+      "success"
+    );
 
     return NextResponse.json({
       success: true,
       message: "Product deleted successfully",
-      product: deletedProduct
+      product: {
+        _id: deletedProduct._id.toString(),
+        name: deletedProduct.name
+      },
+      cache: {
+        invalidated: cacheInvalidated
+      },
+      stream: {
+        published: streamEvent !== null,
+        event: streamEvent
+      },
+      notification: {
+        published: notificationPublished
+      }
     });
 
   } catch (error) {
