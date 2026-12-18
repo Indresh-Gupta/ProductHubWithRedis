@@ -1,3 +1,4 @@
+import { setServers } from "node:dns/promises";
 
 import dotenv from "dotenv";
 
@@ -5,6 +6,7 @@ dotenv.config({ path: ".env.local" });
 
 import { Worker, type Job } from "bullmq";
 
+setServers(["8.8.8.8", "1.1.1.1"]);
 interface EmailJobData {
   to: string;
   subject: string;

@@ -103,9 +103,53 @@ export default function CacheMonitorPage() {
     }
   }, []);
 
+  // useEffect(() => {
+  //   loadCacheData();
+  // }, [loadCacheData]);
+
   useEffect(() => {
-    loadCacheData();
-  }, [loadCacheData]);
+  const controller = new AbortController();
+
+  async function loadInitialCacheData() {
+    try {
+      const response = await fetch("/api/redis/cache-monitor", {
+        cache: "no-store",
+        signal: controller.signal
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.message || "Failed to load cache information."
+        );
+      }
+
+      setData(result as CacheMonitorData);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+
+      console.error("[Cache Monitor Error]", err);
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }
+
+  void loadInitialCacheData();
+
+  return () => {
+    controller.abort();
+  };
+}, []);
+
 
   const handleInvalidateCache = async () => {
     const confirmed = window.confirm(

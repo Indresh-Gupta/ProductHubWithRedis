@@ -33,8 +33,8 @@ export default function ProductsPage() {
 
   // Fetch all products from the backend.
   const fetchProducts = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    // setLoading(true);
+    // setError("");
 
     try {
       const response = await fetch("/api/products", {
@@ -385,8 +385,13 @@ export default function ProductsPage() {
             </div>
 
             <button
-              onClick={fetchProducts}
-              disabled={loading}
+              // onClick={fetchProducts}
+              // disabled={loading}
+              onClick={() => {
+  setLoading(true);
+  setError("");
+  void fetchProducts();
+}}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               {loading ? "Loading..." : "↻ Refresh"}

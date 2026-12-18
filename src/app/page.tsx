@@ -40,8 +40,8 @@ export default function HomePage() {
 
   const fetchProducts = useCallback(async () => {
     try {
-      setLoading(true);
-      setError("");
+      // setLoading(true);
+      // setError("");
 
       const response = await fetch("/api/products", {
         cache: "no-store"
@@ -338,8 +338,13 @@ export default function HomePage() {
               </div>
 
               <button
-                onClick={fetchProducts}
-                disabled={loading}
+                // onClick={fetchProducts}
+                // disabled={loading}
+                onClick={() => {
+  setLoading(true);
+  setError("");
+  void fetchProducts();
+}}
                 className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-60"
               >
                 {loading ? "Loading..." : "Refresh"}

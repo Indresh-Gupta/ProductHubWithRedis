@@ -69,8 +69,8 @@ export default function DashboardPage() {
 
  
 const loadDashboard = useCallback(async () => {
-  setLoading(true);
-  setError("");
+  // setLoading(true);
+  // setError("");
 
   const endpoints = [
     { name: "Products", url: "/api/products" },
@@ -239,8 +239,13 @@ const loadDashboard = useCallback(async () => {
           </div>
 
           <button
-            onClick={loadDashboard}
-            disabled={loading}
+            // onClick={loadDashboard}
+            // disabled={loading}
+            onClick={() => {
+  setLoading(true);
+  setError("");
+  void loadDashboard();
+}}
             className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {loading ? "Refreshing..." : "↻ Refresh"}

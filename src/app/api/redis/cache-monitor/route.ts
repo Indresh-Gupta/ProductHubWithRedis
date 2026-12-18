@@ -13,8 +13,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const HIT_KEY = "producthub:cache:stats:hits";
-const MISS_KEY = "producthub:cache:stats:misses";
+// const HIT_KEY = "producthub:cache:stats:hits";
+// const MISS_KEY = "producthub:cache:stats:misses";
 
 type CacheKeyInfo = {
   key: string;

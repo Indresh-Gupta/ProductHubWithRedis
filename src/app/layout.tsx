@@ -1,9 +1,9 @@
 
 import type { Metadata } from "next";
 import "./globals.css";
-const dns =require( 'node:dns/promises');
+import { setServers } from "node:dns/promises";
 // Change DNS
-dns.setServers(["8.8.8.8", "1.1.1.1"]);
+setServers(["8.8.8.8", "1.1.1.1"]);
 
 export const metadata: Metadata = {
   title: "ProductHub | Redis Learning Project",

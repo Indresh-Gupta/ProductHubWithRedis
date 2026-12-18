@@ -1,10 +1,10 @@
 
 import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 
 import { connectDB } from "@/lib/mongodb";
 import Product from "@/models/Product";
 import redis from "@/lib/redis";
-
 import { productSchema } from "@/lib/validation";
 
 import {
@@ -16,16 +16,21 @@ import {
 
 import { publishProductEvent } from "@/lib/stream-events";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
 const NOTIFICATION_CHANNEL = "producthub:notifications";
 
+// GET: Fetch all products.
 export async function GET() {
   try {
-    await connectDB();
-
     const result = await getOrSetJson(
       PRODUCT_LIST_KEY,
       PRODUCT_CACHE_TTL_SECONDS,
       async () => {
+        // Connect to MongoDB only when cache misses.
+        await connectDB();
+
         const products = await Product.find()
           .sort({ createdAt: -1 })
           .lean();
@@ -42,21 +47,26 @@ export async function GET() {
       source: result.source,
       products: result.value
     });
-
   } catch (error) {
     console.error("[Products GET Error]", error);
 
     return NextResponse.json(
-      { success: false, message: "Failed to fetch products" },
+      {
+        success: false,
+        message: "Failed to fetch products"
+      },
       { status: 500 }
     );
   }
 }
 
+// POST: Create a new product.
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    // STEP 1: Read the data sent by the frontend.
+    const body: unknown = await request.json();
 
+    // STEP 2: Validate the incoming product data.
     const validation = productSchema.safeParse(body);
 
     if (!validation.success) {
@@ -70,15 +80,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // STEP 3: Connect to MongoDB.
     await connectDB();
 
-    // 1. Save the product in MongoDB.
+    // STEP 4: Save the product in MongoDB.
     const product = await Product.create(validation.data);
 
-    // 2. Clear the old product cache.
-    await invalidateProductCache();
+    // STEP 5: Invalidate old product cache.
+    const cacheInvalidated = await invalidateProductCache();
 
-    // 3. Publish a product.created event to Redis Streams.
+    // STEP 6: Publish an event to Redis Streams.
     let streamEvent = null;
 
     try {
@@ -93,16 +104,16 @@ export async function POST(request: NextRequest) {
           stock: product.stock
         }
       );
-    } catch (streamError) {
-      console.error("[Product Stream Error]", streamError);
+    } catch (error) {
+      console.error("[Product Stream Error]", error);
     }
 
-    // 4. Publish a real-time notification through Redis Pub/Sub.
+    // STEP 7: Publish a real-time notification using Pub/Sub.
     let notificationPublished = false;
 
     try {
       const notification = {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         title: "New Product Created",
         message: `${product.name} has been added successfully.`,
         type: "success",
@@ -115,20 +126,22 @@ export async function POST(request: NextRequest) {
       );
 
       notificationPublished = true;
-
-    } catch (notificationError) {
-      console.error(
-        "[Product Notification Error]",
-        notificationError
-      );
+    } catch (error) {
+      console.error("[Product Notification Error]", error);
     }
 
-    // 5. Return the response.
+    // STEP 8: Return the response.
     return NextResponse.json(
       {
         success: true,
         message: "Product created successfully",
-        product,
+        product: {
+          ...product.toObject(),
+          _id: product._id.toString()
+        },
+        cache: {
+          invalidated: cacheInvalidated
+        },
         stream: {
           published: streamEvent !== null,
           event: streamEvent
@@ -139,12 +152,14 @@ export async function POST(request: NextRequest) {
       },
       { status: 201 }
     );
-
   } catch (error) {
     console.error("[Products POST Error]", error);
 
     return NextResponse.json(
-      { success: false, message: "Failed to create product" },
+      {
+        success: false,
+        message: "Failed to create product"
+      },
       { status: 500 }
     );
   }

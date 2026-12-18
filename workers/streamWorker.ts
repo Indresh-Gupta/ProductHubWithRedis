@@ -1,4 +1,5 @@
 
+import { setServers } from "node:dns/promises";
 import dotenv from "dotenv";
 
 dotenv.config({ path: ".env.local" });
@@ -8,6 +9,8 @@ import {
   PRODUCTHUB_STREAM,
   PRODUCTHUB_GROUP
 } from "../src/lib/stream";
+
+setServers(["8.8.8.8", "1.1.1.1"]);
 
 const redisUrl =
   process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
@@ -19,6 +22,12 @@ const redis = new Redis(redisUrl, {
 
 const consumerName = `producthub-consumer-${process.pid}`;
 
+// An event must be idle for 30 seconds before
+// another worker can claim it.
+const MIN_IDLE_TIME_MS = 30_000;
+
+const PENDING_BATCH_SIZE = 10;
+
 interface StreamEvent {
   streamId: string;
   eventId: string;
@@ -28,7 +37,16 @@ interface StreamEvent {
   createdAt: string;
 }
 
-// Create the consumer group if it does not already exist.
+// Explicit types for Redis Stream responses.
+type PendingMessage = [string, string, number, number];
+
+type StreamMessage = [string, string[]];
+
+type StreamReadResponse = [string, StreamMessage[]][];
+
+type ClaimedMessages = StreamMessage[];
+
+// Create the consumer group if it does not exist.
 async function createConsumerGroup() {
   try {
     await redis.xgroup(
@@ -66,7 +84,7 @@ async function processEvent(event: StreamEvent) {
   // Simulate processing time.
   await new Promise((resolve) => setTimeout(resolve, 1000));
 
-  // Add your real business logic here later.
+  // Add real business logic here when required.
   console.log("Event processed successfully:", event.streamId);
 }
 
@@ -91,16 +109,94 @@ function parseEvent(
   };
 }
 
+// Process an event and acknowledge it only after success.
+async function processAndAcknowledge(
+  streamId: string,
+  fields: string[]
+) {
+  const event = parseEvent(streamId, fields);
+
+  try {
+    await processEvent(event);
+
+    await redis.xack(
+      PRODUCTHUB_STREAM,
+      PRODUCTHUB_GROUP,
+      streamId
+    );
+
+    console.log("Event acknowledged:", streamId);
+  } catch (error) {
+    console.error(
+      "Event processing failed:",
+      streamId,
+      error
+    );
+
+    // Do not acknowledge failed events.
+    // They remain pending for recovery.
+  }
+}
+
+// Find old pending events and claim them.
+async function recoverPendingEvents() {
+  const pendingMessages = (await redis.xpending(
+    PRODUCTHUB_STREAM,
+    PRODUCTHUB_GROUP,
+    "-",
+    "+",
+    PENDING_BATCH_SIZE
+  )) as PendingMessage[];
+
+  for (const pendingMessage of pendingMessages) {
+    const streamId = pendingMessage[0];
+    const idleTime = Number(pendingMessage[2]);
+
+    // Do not claim an event that may still be processing.
+    if (idleTime < MIN_IDLE_TIME_MS) {
+      continue;
+    }
+
+    console.log("----------------------------------");
+    console.log("Recovering pending event:", streamId);
+    console.log("Idle time (ms):", idleTime);
+
+    // Transfer the pending event to this consumer.
+    const claimedMessages = (await redis.xclaim(
+      PRODUCTHUB_STREAM,
+      PRODUCTHUB_GROUP,
+      consumerName,
+      MIN_IDLE_TIME_MS,
+      streamId
+    )) as ClaimedMessages;
+
+    for (const [claimedStreamId, fields] of claimedMessages) {
+      console.log("Pending event claimed:", claimedStreamId);
+
+      await processAndAcknowledge(
+        claimedStreamId,
+        fields
+      );
+    }
+  }
+}
+
 // Read and process new events continuously.
 async function startWorker() {
   await createConsumerGroup();
 
   console.log("ProductHub Redis Stream worker started.");
   console.log("Consumer:", consumerName);
+  console.log("Pending event recovery enabled.");
+  console.log("Minimum idle time:", MIN_IDLE_TIME_MS, "ms");
 
   while (true) {
     try {
-      const response = await redis.xreadgroup(
+      // First recover old pending events.
+      await recoverPendingEvents();
+
+      // Then read new events.
+      const response = (await redis.xreadgroup(
         "GROUP",
         PRODUCTHUB_GROUP,
         consumerName,
@@ -111,7 +207,7 @@ async function startWorker() {
         "STREAMS",
         PRODUCTHUB_STREAM,
         ">"
-      );
+      )) as StreamReadResponse | null;
 
       if (!response) {
         continue;
@@ -119,29 +215,7 @@ async function startWorker() {
 
       for (const [, messages] of response) {
         for (const [streamId, fields] of messages) {
-          const event = parseEvent(streamId, fields);
-
-          try {
-            await processEvent(event);
-
-            // Acknowledge only after successful processing.
-            await redis.xack(
-              PRODUCTHUB_STREAM,
-              PRODUCTHUB_GROUP,
-              streamId
-            );
-
-            console.log("Event acknowledged:", streamId);
-          } catch (error) {
-            console.error(
-              "Event processing failed:",
-              streamId,
-              error
-            );
-
-            // Do not acknowledge a failed event.
-            // It remains pending for later recovery.
-          }
+          await processAndAcknowledge(streamId, fields);
         }
       }
     } catch (error) {
@@ -151,6 +225,10 @@ async function startWorker() {
     }
   }
 }
+
+redis.on("error", (error) => {
+  console.error("Redis connection error:", error.message);
+});
 
 startWorker().catch((error) => {
   console.error("Unable to start stream worker:", error);

@@ -42,7 +42,10 @@ const actions: LabAction[] = [
 
 export default function RedisLabPage() {
   const [result, setResult] = useState<ApiResult | null>(null);
-  const [loadingEndpoint, setLoadingEndpoint] = useState("");
+  // const [loadingEndpoint, setLoadingEndpoint] = useState("");
+  const [loadingEndpoint, setLoadingEndpoint] = useState(
+  "/api/redis/health"
+);
   const [error, setError] = useState("");
 
   const runAction = useCallback(async (endpoint: string) => {
@@ -76,9 +79,52 @@ export default function RedisLabPage() {
     }
   }, []);
 
+  // useEffect(() => {
+  //   runAction("/api/redis/health");
+  // }, [runAction]);
+
   useEffect(() => {
-    runAction("/api/redis/health");
-  }, [runAction]);
+  const controller = new AbortController();
+
+  async function loadInitialHealth() {
+    try {
+      const response = await fetch("/api/redis/health", {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || `Request failed with status ${response.status}`
+        );
+      }
+
+      setResult(data);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong"
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoadingEndpoint("");
+      }
+    }
+  }
+
+  void loadInitialHealth();
+
+  return () => {
+    controller.abort();
+  };
+}, []);
+
 
   return (
     <main className="min-h-screen bg-slate-50">

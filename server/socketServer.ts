@@ -1,8 +1,10 @@
-
+import { setServers } from "node:dns/promises";
 import dotenv from "dotenv";
 import { createServer } from "node:http";
 import Redis from "ioredis";
 import { Server } from "socket.io";
+
+setServers(["8.8.8.8", "1.1.1.1"]);
 
 dotenv.config({ path: ".env.local" });
 
